@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>LGHUB Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link href="https://cdn.datatables.net/1.13.4/css/dataTables.bootstrap5.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root { --primary-color: #1a237e; --bg-color: #eef2f7; }
+    body { background-color: var(--bg-color); font-family: 'Segoe UI', sans-serif; font-size: 0.9rem; overflow-x: hidden; }
+    .sidebar { width: 240px; height: 100vh; position: fixed; background: #fff; border-right: 1px solid #dee2e6; display: flex; flex-direction: column; z-index: 1000; transition: 0.3s; }
+    .sidebar-header { padding: 20px; text-align: center; border-bottom: 1px solid #eee; }
+    .sidebar-header h4 { color: var(--primary-color); font-weight: 800; margin: 0; letter-spacing: 1px; }
+    .sidebar-header img { max-height: 100px; margin-bottom: 10px; }
+    .nav-content { flex: 1; padding: 20px 10px; overflow-y: auto; }
+    .nav-link { color: #555; padding: 12px 15px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 12px; transition: 0.2s; font-weight: 600; margin-bottom: 5px; }
+    .nav-link:hover, .nav-link.active { background: var(--primary-color); color: white; }
+    .nav-link i { width: 20px; text-align: center; }
+    .nav-footer { padding: 20px; border-top: 1px solid #eee; }
+    .main-content { margin-left: 240px; padding: 25px; }
+    .stat-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.03); border: none; height: 100%; transition: transform 0.2s; }
+    .stat-card:hover { transform: translateY(-3px); }
+    .stat-title { font-size: 0.8rem; text-transform: uppercase; color: #888; font-weight: 700; letter-spacing: 0.5px; }
+    .stat-val { font-size: 1.8rem; font-weight: 800; margin-top: 5px; color: #333; }
+    .text-in { color: #2e7d32; } .text-out { color: #c62828; }
+    .table-container { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.03); }
+    .filter-bar { background: #fff; padding: 15px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.03); }
+    .badge-type { padding: 5px 10px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
+    .bg-ing { background: #e8f5e9; color: #2e7d32; } .bg-out { background: #ffebee; color: #c62828; }
+    .row-unread td { background-color: #fffde7 !important; font-weight: 600; }
+    .modal-header { border-bottom: none; }
+    .modal-content { border-radius: 15px; border: none; box-shadow: 0 10px 30px rgba(0,0,0,0.2); }
+    #loader { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.9); z-index: 9999; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+    #action-bar { position: fixed; bottom: 30px; right: 30px; background: #333; color: white; padding: 10px 25px; border-radius: 50px; display: none; align-items: center; gap: 15px; box-shadow: 0 5px 20px rgba(0,0,0,0.3); z-index: 2000; animation: slideUp 0.3s ease; }
+    @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    #pdfFrame { width: 100%; height: 75vh; border: none; border-radius: 8px; background: #f0f0f0; }
+  </style>
+</head>
+<body>
+
+  <div id="loader"><div class="spinner-border text-primary mb-3" style="width: 3rem; height: 3rem;"></div><div class="fw-bold text-muted">Caricamento LGHUB...</div></div>
+
+  <div id="action-bar">
+    <span class="fw-bold small"><span id="sel-count">0</span> Selezionati</span><div class="vr bg-secondary" style="height: 20px;"></div>
+    <button class="btn btn-sm btn-outline-warning text-warning border-0 fw-bold" onclick="massAction('archive')"><i class="fas fa-box-archive"></i> Archivia</button>
+    <button class="btn btn-sm btn-outline-danger text-danger border-0 fw-bold" onclick="deleteSelected()"><i class="fas fa-trash"></i> Elimina</button>
+    <button class="btn btn-sm btn-outline-success text-success border-0 fw-bold" id="btn-rest" style="display:none;" onclick="massAction('restore')"><i class="fas fa-trash-restore"></i> Ripristina</button>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-header" id="logo-container"><h4>LGHUB</h4></div>
+    <div class="nav-content">
+      <div class="nav-link active" onclick="setView('dash', this)"><i class="fas fa-chart-pie"></i> Dashboard</div>
+      <div class="nav-link" onclick="setView('mov', this)"><i class="fas fa-list"></i> Movimenti</div>
+      <div class="nav-link" onclick="setView('arc', this)"><i class="fas fa-history"></i> Archivio</div>
+      <div class="nav-link mt-4" onclick="reloadAll()"><i class="fas fa-sync-alt"></i> Aggiorna Dati</div>
+    </div>
+    <div class="nav-footer"><button id="btn-mobile" class="btn btn-primary w-100 fw-bold shadow-sm"><i class="fas fa-mobile-alt me-2"></i>APP MOBILE</button></div>
+  </div>
+
+  <div class="main-content">
+    <div id="v-dash">
+      <h4 class="mb-4 fw-bold text-secondary">Panoramica Attività</h4>
+      <div class="row g-4 mb-4">
+        <div class="col-md-3"><div class="stat-card"><div class="stat-title text-in">Entrate (Op)</div><div class="stat-val" id="s-ic">-</div><div class="small text-muted mt-2">Operazioni registrate</div></div></div>
+        <div class="col-md-3"><div class="stat-card"><div class="stat-title text-in">Entrate (Kg)</div><div class="stat-val" id="s-iw">-</div><div class="small text-muted mt-2">Peso totale entrato</div></div></div>
+        <div class="col-md-3"><div class="stat-card"><div class="stat-title text-out">Uscite (Op)</div><div class="stat-val" id="s-oc">-</div><div class="small text-muted mt-2">Operazioni registrate</div></div></div>
+        <div class="col-md-3"><div class="stat-card"><div class="stat-title text-out">Uscite (Kg)</div><div class="stat-val" id="s-ow">-</div><div class="small text-muted mt-2">Peso totale uscito</div></div></div>
+      </div>
+      <div class="stat-card" style="height: 400px;"><h6 class="text-muted fw-bold mb-3">Andamento Mensile</h6><canvas id="chart"></canvas></div>
+    </div>
+
+    <div id="v-table" style="display:none;">
+      <div class="d-flex justify-content-between align-items-center mb-3"><h4 class="fw-bold text-secondary" id="table-title">Registro Movimenti</h4></div>
+      <div class="filter-bar">
+        <div class="row g-2 align-items-center">
+          <div class="col-md-4"><label class="small fw-bold text-muted mb-1">Cerca</label><div class="input-group"><span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span><input type="text" id="searchInput" class="form-control border-start-0" placeholder="Scrivi per cercare..."></div></div>
+          <div class="col-md-3"><label class="small fw-bold text-muted mb-1">Da Data</label><input type="date" id="dateFrom" class="form-control"></div>
+          <div class="col-md-3"><label class="small fw-bold text-muted mb-1">A Data</label><input type="date" id="dateTo" class="form-control"></div>
+          <div class="col-md-2 text-end"><label class="small fw-bold text-muted mb-1">&nbsp;</label><button class="btn btn-secondary w-100" onclick="resetFilters()"><i class="fas fa-undo"></i> Reset</button></div>
+        </div>
+      </div>
+      <div class="table-container"><table class="table table-hover align-middle w-100" id="mainTable"><thead class="table-light"><tr><th width="10"><input type="checkbox" id="chkAll" class="form-check-input"></th><th>Data</th><th>Tipo</th><th>Cliente / Riferimento</th><th>Operatore</th><th>Note</th><th class="text-end">Azioni</th></tr></thead><tbody id="tbody"></tbody></table></div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="detModal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header bg-light"><h5 class="modal-title fw-bold" id="d-title">Dettaglio</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="detBody"></div></div></div></div>
+  <div class="modal fade" id="editModal" tabindex="-1"><div class="modal-dialog modal-xl"><div class="modal-content"><div class="modal-header bg-warning-subtle"><h5 class="modal-title fw-bold">Modifica Registrazione</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="editBody"></div><div class="modal-footer bg-light"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annulla</button><button type="button" class="btn btn-primary fw-bold" onclick="saveData()">💾 Salva Modifiche</button></div></div></div></div>
+
+  <div class="modal fade" id="pdfPreviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl" style="max-width: 90vw;">
+      <div class="modal-content" style="height: 90vh;">
+        <div class="modal-header bg-dark text-white py-2">
+          <h5 class="modal-title fs-6"><i class="fas fa-file-pdf me-2"></i>Anteprima Documento</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-0 bg-light d-flex justify-content-center align-items-center">
+           <iframe id="pdfFrame" src=""></iframe>
+        </div>
+        <div class="modal-footer bg-light py-2 justify-content-between">
+           <a id="btnDownloadPdf" href="#" target="_blank" class="btn btn-primary fw-bold"><i class="fas fa-download me-2"></i>Scarica PDF</a>
+           <button id="btnSendMailPdf" class="btn btn-warning fw-bold text-dark"><i class="fas fa-envelope me-2"></i>Invia Mail</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://cdn.datatables.net/1.13.4/js/jquery.dataTables.min.js"></script>
+  <script src="https://cdn.datatables.net/1.13.4/js/dataTables.bootstrap5.min.js"></script>
+  
+  <script>
+    let gData = [], currView = 'active', myChart = null, itemBlobs = {};
+
+    $(document).ready(() => { reloadAll(); $('#chkAll').on('change', function() { $('.row-chk').prop('checked', this.checked); updSel(); }); $('#searchInput, #dateFrom, #dateTo').on('input change', function() { renderTable(); }); });
+
+    function reloadAll() {
+      $('#loader').fadeIn(200);
+      google.script.run.withFailureHandler(e => { alert("Errore: " + e); $('#loader').hide(); }).withSuccessHandler(res => {
+         // BLOCCO DI SICUREZZA
+         try {
+             $('#loader').fadeOut(300); // FERMA IL LOADER IMMEDIATAMENTE
+             if(res.logo) $('#logo-container').html(`<img src="${res.logo}">`);
+             $('#btn-mobile').off().on('click', () => window.open(res.url, '_blank'));
+             window.operOpts = res.operatorOpts;
+             $('#s-ic').text(res.stats.inCount); $('#s-iw').text(res.stats.inWeight.toFixed(0));
+             $('#s-oc').text(res.stats.outCount); $('#s-ow').text(res.stats.outWeight.toFixed(0));
+             renderChart(res.stats.chart); 
+             gData = res.history; 
+             renderTable(); 
+         } catch(err) {
+             console.error(err);
+             alert("Errore Grafico: " + err);
+         }
+      }).getAppData(currView);
+    }
+
+    function renderTable() {
+      if ($.fn.DataTable.isDataTable('#mainTable')) $('#mainTable').DataTable().destroy();
+      const tb = $('#tbody').empty();
+      let searchTxt = $('#searchInput').val().toLowerCase();
+      let dFrom = $('#dateFrom').val(); let dTo = $('#dateTo').val();
+      let tsFrom = dFrom ? new Date(dFrom).setHours(0,0,0,0) : null;
+      let tsTo = dTo ? new Date(dTo).setHours(23,59,59,999) : null;
+
+      let filteredData = gData.filter(r => {
+         let textMatch = !searchTxt || (r.cliente && r.cliente.toLowerCase().includes(searchTxt)) || (r.operatore && r.operatore.toLowerCase().includes(searchTxt)) || (r.id && r.id.toLowerCase().includes(searchTxt)) || (r.noteInterne && r.noteInterne.toLowerCase().includes(searchTxt));
+         let dateMatch = true;
+         if(tsFrom || tsTo) {
+             let parts = r.data.split('/');
+             if(parts.length === 3) {
+                 let rowDate = new Date(parts[2], parts[1]-1, parts[0]).getTime();
+                 if(tsFrom && rowDate < tsFrom) dateMatch = false;
+                 if(tsTo && rowDate > tsTo) dateMatch = false;
+             }
+         }
+         return textMatch && dateMatch;
+      });
+
+      filteredData.forEach((r,i) => {
+         let badge = r.type === 'IN' ? '<span class="badge-type bg-ing">ENTRATA</span>' : '<span class="badge-type bg-out">USCITA</span>';
+         let parts = r.data.split('/');
+         let sortDate = parts.length===3 ? (parts[2] + parts[1] + parts[0]) : 0;
+         let originalIndex = gData.indexOf(r); 
+
+         tb.append(`<tr class="${r.seen?'':'row-unread'}"><td><input type="checkbox" class="row-chk form-check-input" value="${r.id}" onclick="updSel()"></td><td data-order="${sortDate}" class="fw-bold text-muted">${r.data}</td><td>${badge}</td><td class="fw-bold">${r.cliente}</td><td>${r.operatore}</td><td class="text-muted small text-truncate" style="max-width:150px;">${r.noteInterne||''}</td><td class="text-end"><div class="btn-group btn-group-sm shadow-sm"><button class="btn btn-light border" onclick="openDet(${originalIndex})" title="Vedi"><i class="fas fa-eye text-primary"></i></button><button class="btn btn-light border" onclick="openEd(${originalIndex})" title="Modifica"><i class="fas fa-pencil-alt text-warning"></i></button><button class="btn btn-light border" onclick="delOne('${r.id}')" title="Elimina"><i class="fas fa-trash text-danger"></i></button></div></td></tr>`);
+      });
+      $('#mainTable').DataTable({ order: [[1, 'desc']], pageLength: 25, searching: false, language: { url: "//cdn.datatables.net/plug-ins/1.13.4/i18n/it-IT.json" }, dom: 'rtip' });
+    }
+
+    function resetFilters() { $('#searchInput').val(''); $('#dateFrom').val(''); $('#dateTo').val(''); renderTable(); }
+    function setView(v, btn) { $('.nav-link').removeClass('active'); $(btn).addClass('active'); $('#v-dash, #v-table').hide(); if(v === 'dash') { $('#v-dash').fadeIn(); } else { $('#v-table').fadeIn(); $('#table-title').text(v === 'mov' ? 'Registro Movimenti Attivi' : 'Archivio Storico'); currView = (v === 'mov') ? 'active' : 'archived'; reloadAll(); } $('#btn-rest').toggle(v === 'arc'); }
+    function renderChart(data) { const ctx = document.getElementById('chart').getContext('2d'); if(myChart) myChart.destroy(); myChart = new Chart(ctx, { type: 'line', data: { labels: ['Gen','Feb','Mar','Apr','Mag','Giu','Lug','Ago','Set','Ott','Nov','Dic'], datasets: [{ label: 'Entrate', data: data.in, borderColor: '#2e7d32', tension: 0.4, fill: true, backgroundColor: 'rgba(46,125,50,0.05)' }, { label: 'Uscite', data: data.out, borderColor: '#c62828', tension: 0.4, fill: true, backgroundColor: 'rgba(198,40,40,0.05)' }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top' } } } }); }
+    
+    function openDet(i) {
+      let d = gData[i]; google.script.run.markAsSeen(d.id);
+      let itemsHtml = d.items.map(it => `<div class="d-flex justify-content-between border-bottom py-2 align-items-center"><div><div class="fw-bold text-dark">${it.codice || 'Pallet/Collo'}</div><div class="small text-muted">${it.qta ? 'Qta: '+it.qta : ''} ${it.peso ? '| Kg: '+it.peso : ''} ${it.l ? '| Mis: '+it.l+'x'+it.p+'x'+it.h : ''}</div>${it.note ? `<div class="small text-info fst-italic"><i class="fas fa-sticky-note"></i> ${it.note}</div>` : ''}</div>${it.fotoUrl ? `<a href="${it.fotoUrl}" target="_blank"><img src="${it.fotoUrl}" style="width:50px; height:50px; object-fit:cover; border-radius:5px; border:1px solid #ddd;"></a>` : '<span class="text-muted small">-</span>'}</div>`).join('');
+      let btnPdf = d.pdfUrl ? `<button class="btn btn-outline-danger w-100 fw-bold" onclick="openPdfPreview('${d.pdfUrl}', '${d.id}')"><i class="fas fa-file-pdf"></i> Apri PDF</button>` : `<button class="btn btn-primary w-100 fw-bold" onclick="mkPdf('${d.id}','${d.type}')"><i class="fas fa-magic"></i> Genera PDF</button>`;
+      $('#detBody').html(`<div class="row mb-3"><div class="col-6"><label class="small text-muted fw-bold">CLIENTE / RIF</label><div class="fs-5 fw-bold">${d.cliente}</div></div><div class="col-6 text-end"><label class="small text-muted fw-bold">DATA</label><div class="fs-5">${d.data}</div></div></div><div class="bg-light p-3 rounded mb-3 border"><h6 class="small fw-bold text-muted mb-2 border-bottom pb-1">LISTA ARTICOLI</h6>${itemsHtml}</div><div class="row g-2"><div class="col-8"><label class="small text-muted fw-bold">NOTE INTERNE</label><textarea id="nt-${d.id}" class="form-control" rows="1">${d.noteInterne||''}</textarea></div><div class="col-4 d-flex align-items-end"><button class="btn btn-warning w-100 fw-bold" onclick="saveNt('${d.id}')">Salva Nota</button></div></div><hr>${btnPdf}`);
+      $('#d-title').text(d.type === 'IN' ? 'Dettaglio Entrata' : 'Dettaglio Uscita');
+      new bootstrap.Modal(document.getElementById('detModal')).show();
+    }
+
+    function openPdfPreview(url, id) {
+        bootstrap.Modal.getInstance(document.getElementById('detModal'))?.hide();
+        let fileId = url.match(/\/d\/(.+?)\//);
+        if(!fileId) fileId = url.match(/id=(.+?)$/);
+        
+        if(fileId && fileId[1]) {
+            let fid = fileId[1];
+            let previewUrl = `https://drive.google.com/file/d/${fid}/preview`;
+            let downloadUrl = `https://drive.google.com/uc?export=download&id=${fid}`;
+            
+            $('#pdfFrame').attr('src', previewUrl);
+            $('#btnDownloadPdf').attr('href', downloadUrl);
+            $('#btnSendMailPdf').off().on('click', function() { sendPdfMail(id); });
+            
+            new bootstrap.Modal(document.getElementById('pdfPreviewModal')).show();
+        } else {
+            alert("Impossibile aprire il PDF. ID non trovato.");
+        }
+    }
+
+    function sendPdfMail(id) {
+        if(!confirm("Inviare nuovamente il PDF via email?")) return;
+        $('#loader').fadeIn();
+        google.script.run.withSuccessHandler(() => {
+            $('#loader').fadeOut();
+            alert("Email inviata con successo!");
+        }).withFailureHandler(err => {
+            $('#loader').fadeOut();
+            alert("Errore invio: " + err);
+        }).resendPdfMail(id);
+    }
+
+    function openEd(i) {
+      let d = gData[i]; itemBlobs = {};
+      let itemsHtml = d.items.map((it, idx) => `<div class="row g-2 align-items-end mb-2 p-2 border rounded bg-white edit-row"><div class="col-md-3"><label class="small fw-bold text-muted">Codice</label><input type="text" class="form-control form-control-sm i-cod" value="${it.codice}"></div><div class="col-md-2"><label class="small fw-bold text-muted">Qta</label><input type="number" class="form-control form-control-sm i-qta" value="${it.qta}"></div><div class="col-md-2"><label class="small fw-bold text-muted">Peso (Kg)</label><input type="number" class="form-control form-control-sm i-pes" value="${it.peso}"></div><div class="col-md-3"><label class="small fw-bold text-muted">Misure (L-P-H)</label><div class="input-group input-group-sm"><input class="form-control i-l" value="${it.l}" placeholder="L"><input class="form-control i-p" value="${it.p}" placeholder="P"><input class="form-control i-h" value="${it.h}" placeholder="H"></div></div><div class="col-md-2"><label class="small fw-bold text-muted">Foto</label><input type="file" class="form-control form-control-sm" accept="image/*" onchange="hImg(this, ${idx})"></div><div class="col-12 mt-1"><input type="text" class="form-control form-control-sm i-note" value="${it.note}" placeholder="Note articolo..."></div><input type="hidden" class="i-foto" value="${it.fotoUrl}"><input type="hidden" class="i-coll" value="${it.nrColli}"><input type="hidden" class="i-lotto" value="${it.lotto}"></div>`).join('');
+      $('#editBody').html(`<div class="row g-3 mb-3 bg-light p-3 rounded border"><div class="col-md-6"><label class="fw-bold small">Cliente / Riferimento</label><input id="e-cli" class="form-control" value="${d.cliente}"></div><div class="col-md-3"><label class="fw-bold small">Operatore</label><select id="e-op" class="form-select">${window.operOpts || '<option>Caricamento...</option>'}</select></div><div class="col-md-3"><label class="fw-bold small">Fornitore</label><input id="e-forn" class="form-control" value="${d.fornitore||''}"></div></div><div id="e-items-container" style="max-height:400px; overflow-y:auto;">${itemsHtml}</div><input type="hidden" id="e-id" value="${d.id}"><input type="hidden" id="e-status" value="${d.status}"><input type="hidden" id="e-pdf" value="${d.pdfUrl}"><input type="hidden" id="e-ddt" value="${d.ddtUrl}">`);
+      $('#e-op').val(d.operatore);
+      new bootstrap.Modal(document.getElementById('editModal')).show();
+    }
+
+    function saveData() {
+      let items = []; $('.edit-row').each(function(idx) { let r=$(this); items.push({ codice: r.find('.i-cod').val(), qta: r.find('.i-qta').val(), peso: r.find('.i-pes').val(), l: r.find('.i-l').val(), p: r.find('.i-p').val(), h: r.find('.i-h').val(), nrColli: r.find('.i-coll').val(), lotto: r.find('.i-lotto').val(), note: r.find('.i-note').val(), fotoUrl: r.find('.i-foto').val(), newFotoBase64: itemBlobs[idx] }); });
+      let d = { id: $('#e-id').val(), cliente: $('#e-cli').val(), operatore: $('#e-op').val(), fornitore: $('#e-forn').val(), noteInterne: '', status: $('#e-status').val(), pdfUrl: $('#e-pdf').val(), ddtUrl: $('#e-ddt').val(), items: items };
+      $('#loader').fadeIn(); bootstrap.Modal.getInstance(document.getElementById('editModal')).hide();
+      google.script.run.withSuccessHandler(() => { alert("Modifiche Salvate!"); reloadAll(); }).saveComplexEdit(d);
+    }
+
+    function hImg(inp, idx) { if(inp.files[0]) { let r=new FileReader(); r.onload=e=> itemBlobs[idx]=e.target.result; r.readAsDataURL(inp.files[0]); } }
+    function mkPdf(id, type) { $('#loader').fadeIn(); google.script.run.withSuccessHandler(url=>{ window.open(url,'_blank'); reloadAll(); }).withFailureHandler(e => { alert(e); $('#loader').hide(); }).generatePdfCommon(id, type); }
+    function saveNt(id) { google.script.run.withSuccessHandler(()=>alert('Nota Salvata')).saveInternalNote(id, $('#nt-'+id).val()); }
+    function updSel() { let n = $('.row-chk:checked').length; $('#sel-count').text(n); n > 0 ? $('#action-bar').css('display','flex') : $('#action-bar').hide(); }
+    function massAction(act) { let ids = $('.row-chk:checked').map((i,e)=>$(e).val()).get(); if(!confirm('Confermi l\'operazione su ' + ids.length + ' elementi?')) return; $('#loader').fadeIn(); google.script.run.withSuccessHandler(() => { $('#action-bar').hide(); reloadAll(); })[act === 'archive' ? 'archiveRows' : (act === 'restore' ? 'restoreRows' : 'deleteRows')](ids); }
+    function deleteSelected() { massAction('delete'); }
+    function delOne(id) { if(confirm('Eliminare definitivamente questo record?')) { $('#loader').fadeIn(); google.script.run.withSuccessHandler(reloadAll).deleteRows([id]); } }
+  </script>
+</body>
+</html>

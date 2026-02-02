@@ -1,0 +1,392 @@
+// ==========================================
+// 1. CONFIGURAZIONE
+// ==========================================
+const ID_CARTELLA_FOTO = "1lc98Midh82Uoob9u0dlZsgmz7TnJ91Xj";
+const ID_CARTELLA_PDF = "1EESoBuUN6qrtpmDF4ZZ08Jtl4iNyDh-p";
+const ID_LOGO_FILE = "11_bxCmq3hyKmYK8SHqo8EN4mi1I5e4np"; 
+const ID_FOGLIO_DB = "1kYCKX6KN97WWvPsWkntSA0fRSDbidG39USxMZHpRqlI";
+const EMAIL_AZIENDA = "info@lglogistica.it"; 
+
+function doGet(e) {
+  let template = HtmlService.createTemplateFromFile(e.parameter.p == 'admin' ? 'Dashboard' : 'Index');
+  return template.evaluate().setTitle("LGHUB").addMetaTag('viewport', 'width=device-width, initial-scale=1').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function getScriptUrl() { return ScriptApp.getService().getUrl(); }
+function getLogoBase64() { try { return "data:image/png;base64," + Utilities.base64Encode(DriveApp.getFileById(ID_LOGO_FILE).getBlob().getBytes()); } catch (e) { return null; } }
+
+// --- FUNZIONE LISTE (CON PROTEZIONE ERRORI) ---
+function getDropdownData() {
+  try {
+    const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+    const sheet = ss.getSheetByName("Liste");
+    if (!sheet || sheet.getLastRow() < 2) return { clienti: [], operatori: [] };
+    const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues();
+    let clienti = data.map(r => r[0]).filter(el => el != "" && el != null);
+    let operatori = data.map(r => r[1]).filter(el => el != "" && el != null);
+    return { clienti: clienti, operatori: operatori };
+  } catch (e) { return { clienti: [], operatori: [] }; }
+}
+
+// --- RECUPERO DATI (BLINDATO - NON PUO' BLOCCARSI) ---
+function getAppData(viewMode) {
+  // Inizializza la struttura di base per evitare return null
+  let result = {
+      stats: { inCount: 0, outCount: 0, inWeight: 0, outWeight: 0, chart: { in: new Array(12).fill(0), out: new Array(12).fill(0) } },
+      history: [],
+      logo: null,
+      operatorOpts: "",
+      url: ""
+  };
+
+  try {
+    result.url = ScriptApp.getService().getUrl();
+    result.logo = getLogoBase64();
+    
+    // Liste Operatori
+    const listData = getDropdownData();
+    result.operatorOpts = listData.operatori.map(o => `<option value="${o}">${o}</option>`).join('');
+
+    const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+    const sheet = ss.getSheetByName("Dati");
+    
+    // Usa getDataRange: legge tutto quello che c'è, senza errori di indici
+    const rawData = sheet.getDataRange().getDisplayValues();
+    
+    // Se c'è meno di 2 righe (solo intestazione o vuoto), restituisci risultato vuoto MA VALIDO
+    if (rawData.length < 2) return result;
+
+    const currentYear = new Date().getFullYear().toString();
+    let processedIds = new Set();
+    let groups = {};
+
+    // Ciclo partendo dall'ultima riga fino alla riga 1 (escludendo header riga 0)
+    for (let i = rawData.length - 1; i >= 1; i--) {
+      try {
+        let row = rawData[i];
+        // Controllo se la riga è valida (ha un ID e una Data)
+        if (!row[1] || !row[0]) continue;
+
+        let id = String(row[1]).trim();
+        let isIng = id.toUpperCase().includes('ING');
+        let peso = parseFloat(String(row[12]).replace(',', '.')) || 0;
+        
+        // Parsing Data Sicuro
+        let dStr = String(row[0]).split(' ')[0]; 
+        let parts = dStr.split('/');
+        let month = -1;
+        let year = "";
+        
+        if (parts.length === 3) {
+           month = parseInt(parts[1], 10) - 1;
+           year = parts[2];
+        }
+
+        // Statistiche
+        if (year === currentYear) {
+          if (!processedIds.has(id)) {
+            processedIds.add(id);
+            if (isIng) { 
+                result.stats.inCount++; 
+                result.stats.inWeight += peso; 
+                if(month >= 0 && month < 12) result.stats.chart.in[month]++; 
+            } else { 
+                result.stats.outCount++; 
+                result.stats.outWeight += peso; 
+                if(month >= 0 && month < 12) result.stats.chart.out[month]++; 
+            }
+          } else {
+            if (isIng) result.stats.inWeight += peso; else result.stats.outWeight += peso;
+          }
+        }
+
+        let isArchived = String(row[18]) === 'ARCHIVIED';
+        if (viewMode === 'active' && isArchived) continue;
+        if (viewMode === 'archived' && !isArchived) continue;
+
+        if (!groups[id]) {
+          groups[id] = { 
+            id: id, type: isIng?'IN':'OUT', data: dStr, 
+            cliente: row[2], fornitore: row[3], operatore: row[4], 
+            pdfUrl: row[17], noteInterne: row[19], seen: row[20]==="1", ddtUrl: row[16], items: [] 
+          };
+        }
+        groups[id].items.push({ 
+          nrColli: row[5], codice: row[6], lotto: row[7], qta: row[8], 
+          l:row[9], p:row[10], h:row[11], peso: row[12], danni: row[13], note: row[14], fotoUrl: row[15] 
+        });
+      } catch(errRow) {
+        // Se una riga dà errore, la saltiamo e basta. NON BLOCCHIAMO TUTTO.
+        continue; 
+      }
+    }
+
+    result.history = Object.values(groups);
+    return result;
+
+  } catch (e) { 
+    // Se c'è un errore catastrofico, restituisci comunque la struttura vuota per far caricare la pagina
+    console.error("Errore critico: " + e);
+    return result; 
+  }
+}
+
+// --- REGISTRAZIONE ---
+function processForm(data) {
+  try {
+    const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+    const sheet = ss.getSheetByName("Dati");
+    const folder = DriveApp.getFolderById(ID_CARTELLA_FOTO);
+    const testata = data.testata;
+    const idMov = (data.mode === 'IN' ? 'ING_' : 'OUT_') + Date.now();
+    const timestamp = Utilities.formatDate(new Date(), "GMT+1", "dd/MM/yyyy HH:mm:ss");
+    
+    let dataOggetto = "Data ND";
+    try { 
+        let dParts = testata.data.split('-'); 
+        if(dParts.length === 3) dataOggetto = `${dParts[2]}/${dParts[1]}/${dParts[0]}`;
+    } catch(e) {}
+
+    let ddtUrls = [];
+    if (testata.ddtImages) {
+      testata.ddtImages.forEach((b64, i) => {
+        let file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64.split(',')[1]), "image/jpeg", "DDT_" + idMov + "_" + i));
+        ddtUrls.push(file.getUrl());
+      });
+    }
+
+    data.items.forEach((it, i) => {
+      let fUrl = it.fotoData ? folder.createFile(Utilities.newBlob(Utilities.base64Decode(it.fotoData.split(',')[1]), "image/jpeg", "IMG_" + idMov + "_" + i)).getUrl() : "";
+      sheet.appendRow([
+        timestamp, idMov, (data.mode==='IN'?testata.cliente:testata.riferimento), (testata.fornitore||""), testata.operatore, 
+        it.nrColli, it.codice, it.lotto, it.quantita, it.l, it.p, it.h, it.peso, it.danni, it.note, fUrl, ddtUrls.join(","), "", "", "", "0"
+      ]);
+    });
+
+    if (data.mode === 'IN') {
+      try {
+        let pdfLink = generatePdfCommon(idMov, 'IN');
+        let pdfId = pdfLink.match(/\/d\/(.+?)\//)[1];
+        let pdfFile = DriveApp.getFileById(pdfId);
+        
+        MailApp.sendEmail({
+          to: EMAIL_AZIENDA,
+          subject: "Entrata per " + testata.cliente + " del " + dataOggetto,
+          htmlBody: `<p>Buongiorno,</p><p>è stata registrata una nuova entrata merce.</p><ul><li><b>Cliente:</b> ${testata.cliente}</li><li><b>Data:</b> ${dataOggetto}</li><li><b>Operatore:</b> ${testata.operatore}</li><li><b>ID:</b> ${idMov}</li></ul><p>Cordiali Saluti,<br>LGHUB System</p>`,
+          attachments: [pdfFile.getAs(MimeType.PDF)],
+          name: "LGHUB Notifiche"
+        });
+      } catch(errMail) { console.error("Errore Mail: " + errMail); }
+    }
+    return "OK";
+  } catch (e) { throw e.toString(); }
+}
+
+// --- GENERAZIONE PDF (FIX DEFINITIVO) ---
+function generatePdfCommon(id, mode) {
+  try {
+    const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+    const sheet = ss.getSheetByName("Dati");
+    const data = sheet.getDataRange().getDisplayValues();
+    const rows = data.filter(r => r[1].trim() === id);
+    if (!rows.length) throw "Record non trovato";
+    
+    const clientName = rows[0][2];
+    const opName = rows[0][4];
+    const dateStr = rows[0][0].split(' ')[0];
+    const ddtLinks = rows[0][16];
+
+    const doc = DocumentApp.create((mode==='IN'?"Entrata_":"Uscita_") + clientName + "_" + id);
+    const body = doc.getBody();
+    
+    // ENTRATA: ORIZZONTALE, NO TITOLO DDT
+    if (mode === 'IN') {
+      body.setPageHeight(595).setPageWidth(842); // LANDSCAPE
+      
+      const headerTable = body.appendTable();
+      headerTable.setBorderWidth(0);
+      const headerRow = headerTable.appendTableRow();
+      const cellLogo = headerRow.appendTableCell();
+      try { 
+        let logoBlob = DriveApp.getFileById(ID_LOGO_FILE).getBlob();
+        let img = cellLogo.insertImage(0, logoBlob);
+        img.setWidth(parseInt(img.getWidth() * 0.5)).setHeight(parseInt(img.getHeight() * 0.5));
+      } catch(e) { cellLogo.setText("LGHUB"); }
+      
+      const cellInfo = headerRow.appendTableCell();
+      cellInfo.setVerticalAlignment(DocumentApp.VerticalAlignment.MIDDLE);
+      let pTitle = cellInfo.appendParagraph("VERBALE DI ENTRATA");
+      pTitle.setHeading(DocumentApp.ParagraphHeading.HEADING1).setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+      cellInfo.appendParagraph(`Data: ${dateStr}\nCliente: ${clientName}\nOperatore: ${opName}\nID: ${id}`).setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+      
+      body.appendParagraph("\n");
+
+      const tab = body.appendTable();
+      const head = tab.appendTableRow();
+      ["Colli", "Codice", "Lotto", "Qta", "Misure", "Peso", "Danni", "Note", "Foto"].forEach(h => head.appendTableCell(h).setBold(true).setBackgroundColor('#D4EDDA').setFontSize(9));
+      
+      rows.forEach(r => {
+        let tr = tab.appendTableRow();
+        tr.appendTableCell(r[5]).setFontSize(8); 
+        tr.appendTableCell(r[6]).setFontSize(8); 
+        tr.appendTableCell(r[7]).setFontSize(8); 
+        tr.appendTableCell(r[8]).setFontSize(8); 
+        tr.appendTableCell(`${r[9]}x${r[10]}x${r[11]}`).setFontSize(8); 
+        tr.appendTableCell(r[12]).setFontSize(8); 
+        tr.appendTableCell(r[13]).setFontSize(8); 
+        tr.appendTableCell(r[14]).setFontSize(8); 
+        let cellImg = tr.appendTableCell("");
+        if(r[15]) {
+          try {
+            let imgId = r[15].match(/\/d\/(.+?)\//)[1];
+            cellImg.appendImage(DriveApp.getFileById(imgId).getBlob()).setWidth(50).setHeight(50);
+          } catch(e) { cellImg.setText("-"); }
+        }
+      });
+
+      // DDT - SOLO FOTO, PAGINA BIANCA
+      if(ddtLinks) {
+        let urls = ddtLinks.split(',');
+        urls.forEach(url => {
+          if(url.trim()) {
+            body.appendPageBreak();
+            try {
+              let imgId = url.match(/\/d\/(.+?)\//)[1];
+              let img = body.appendImage(DriveApp.getFileById(imgId).getBlob());
+              
+              let maxWidth = 780; let maxHeight = 500;
+              let w = img.getWidth(); let h = img.getHeight();
+              
+              let scaleW = maxWidth / w;
+              let scaleH = maxHeight / h;
+              let scale = Math.min(scaleW, scaleH);
+              if(scale > 1) scale = 1;
+              
+              img.setWidth(parseInt(w*scale)).setHeight(parseInt(h*scale));
+            } catch(e){}
+          }
+        });
+      }
+    } 
+    // USCITA: VERTICALE, FOTO SCALATA
+    else {
+      rows.forEach((r, index) => {
+        if(index > 0) body.appendPageBreak();
+
+        const headerTable = body.appendTable();
+        headerTable.setBorderWidth(0);
+        const headerRow = headerTable.appendTableRow();
+        const cellLogo = headerRow.appendTableCell();
+        try { 
+          let logoBlob = DriveApp.getFileById(ID_LOGO_FILE).getBlob();
+          let img = cellLogo.insertImage(0, logoBlob);
+          img.setWidth(parseInt(img.getWidth() * 0.35)).setHeight(parseInt(img.getHeight() * 0.35));
+        } catch(e) { cellLogo.setText("LGHUB"); }
+        
+        const cellInfo = headerRow.appendTableCell();
+        cellInfo.setVerticalAlignment(DocumentApp.VerticalAlignment.MIDDLE);
+        let pTitle = cellInfo.appendParagraph("VERBALE DI USCITA");
+        pTitle.setHeading(DocumentApp.ParagraphHeading.HEADING1).setAlignment(DocumentApp.HorizontalAlignment.RIGHT);
+        let details = cellInfo.appendParagraph(`Data: ${dateStr}\nRiferimento: ${clientName}\nOperatore: ${opName}\nID: ${id}`);
+        details.setAlignment(DocumentApp.HorizontalAlignment.RIGHT).setFontSize(9);
+        
+        body.appendParagraph("\n");
+
+        const tab = body.appendTable();
+        const head = tab.appendTableRow();
+        ["Pallet Nr.", "Peso Tot (Kg)", "Misure Pallet (cm)", "Note"].forEach(h => head.appendTableCell(h).setBold(true).setBackgroundColor('#F8D7DA').setFontSize(10));
+        let tr = tab.appendTableRow();
+        tr.appendTableCell(String(index + 1)).setFontSize(10).setBold(true);
+        tr.appendTableCell(r[12]).setFontSize(10);
+        tr.appendTableCell(`${r[9]}x${r[10]}x${r[11]}`).setFontSize(10);
+        tr.appendTableCell(r[14]).setFontSize(10);
+
+        body.appendParagraph("\nFOTO PALLET:").setBold(true);
+
+        if(r[15]) {
+          try {
+            let imgId = r[15].match(/\/d\/(.+?)\//)[1];
+            let blob = DriveApp.getFileById(imgId).getBlob();
+            let img = body.appendImage(blob);
+            
+            const MAX_W = 500; 
+            const MAX_H = 400; 
+            let origW = img.getWidth();
+            let origH = img.getHeight();
+            let scaleW = MAX_W / origW; 
+            let scaleH = MAX_H / origH; 
+            let scale = Math.min(scaleW, scaleH);
+            if (scale > 1) scale = 1;
+            
+            img.setWidth(parseInt(origW * scale)).setHeight(parseInt(origH * scale));
+            
+          } catch(e) { body.appendParagraph("[Errore Foto]"); }
+        } else {
+          body.appendParagraph("- Nessuna foto -");
+        }
+      });
+    }
+
+    doc.saveAndClose();
+    const file = DriveApp.getFolderById(ID_CARTELLA_PDF).createFile(doc.getAs(MimeType.PDF));
+    DriveApp.getFileById(doc.getId()).setTrashed(true);
+    for(let i=1; i<data.length; i++) { if(data[i][1]===id) sheet.getRange(i+1, 18).setValue(file.getUrl()); }
+    return file.getUrl();
+  } catch(e) { throw e.toString(); }
+}
+
+// --- UTILS ---
+function saveComplexEdit(d) {
+  const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+  const sheet = ss.getSheetByName("Dati");
+  const folder = DriveApp.getFolderById(ID_CARTELLA_FOTO);
+  let id = String(d.id).trim();
+  let rowsDel = [], origDate = "";
+  const fullData = sheet.getDataRange().getValues();
+  for(let i=fullData.length-1; i>=1; i--) { if(String(fullData[i][1]).trim() === id) { rowsDel.push(i+1); if(!origDate) origDate = fullData[i][0]; } }
+  rowsDel.forEach(r => sheet.deleteRow(r));
+  d.items.forEach((it, i) => {
+    let finalFoto = it.fotoUrl || "";
+    if(it.newFotoBase64) { try { finalFoto = folder.createFile(Utilities.newBlob(Utilities.base64Decode(it.newFotoBase64.split(',')[1]), "image/jpeg", "EDIT_"+id+"_"+i)).getUrl(); } catch(e){} }
+    sheet.appendRow([origDate, id, d.cliente, d.fornitore||"", d.operatore, it.nrColli||1, it.codice, it.lotto||"", it.qta, it.l, it.p, it.h, it.peso, "", it.note||"", finalFoto, d.ddtUrl||"", d.pdfUrl||"", d.status, d.noteInterne, "1"]);
+  });
+  return "OK";
+}
+
+function markAsSeen(id) { updateCell(id, 20, "1"); }
+function saveInternalNote(id, t) { updateCell(id, 19, t); }
+function archiveRows(ids) { updateStatus(ids, "ARCHIVIED"); }
+function restoreRows(ids) { updateStatus(ids, ""); }
+function deleteRows(ids) { updateStatus(ids, "DELETED"); }
+function updateStatus(ids, s) { const sheet = SpreadsheetApp.openById(ID_FOGLIO_DB).getSheetByName("Dati"); const data = sheet.getDataRange().getValues(); for(let i=1; i<data.length; i++) { if(ids.includes(String(data[i][1]).trim())) sheet.getRange(i+1, 19).setValue(s); } }
+function updateCell(id, col, val) { const sheet = SpreadsheetApp.openById(ID_FOGLIO_DB).getSheetByName("Dati"); const data = sheet.getDataRange().getValues(); for(let i=1; i<data.length; i++) { if(String(data[i][1]).trim() === String(id).trim()) { sheet.getRange(i+1, col+1).setValue(val); break; } } }
+function createEntryPdf(id) { return generatePdfCommon(id, 'IN'); }
+function createExitPdf(id, type) { return generatePdfCommon(id, 'OUT'); }
+function inviaMailDiProva() { MailApp.sendEmail(EMAIL_AZIENDA, "Test LGHUB", "OK"); Logger.log("Mail inviata"); }
+
+// --- REINVIA MAIL ---
+function resendPdfMail(id) {
+  try {
+    const ss = SpreadsheetApp.openById(ID_FOGLIO_DB);
+    const sheet = ss.getSheetByName("Dati");
+    const data = sheet.getDataRange().getDisplayValues();
+    const rows = data.filter(r => r[1].trim() === id);
+    if (!rows.length) throw "Record non trovato";
+    let cliente = rows[0][2];
+    let dataOp = rows[0][0].split(' ')[0];
+    let pdfUrl = rows[0][17]; 
+    if (!pdfUrl) throw "PDF non ancora generato.";
+    let pdfId = pdfUrl.match(/\/d\/(.+?)\//);
+    if(!pdfId) throw "Link PDF non valido";
+    let file = DriveApp.getFileById(pdfId[1]);
+    
+    MailApp.sendEmail({
+      to: EMAIL_AZIENDA,
+      subject: "RINVIO: " + (id.includes('ING') ? "Entrata" : "Uscita") + " - " + cliente + " del " + dataOp,
+      htmlBody: `<p>Buongiorno,</p><p>come richiesto, inviamo nuovamente il verbale in allegato.</p><ul><li><b>Cliente/Rif:</b> ${cliente}</li><li><b>Data:</b> ${dataOp}</li><li><b>ID:</b> ${id}</li></ul><p>Cordiali Saluti,<br>LGHUB System</p>`,
+      attachments: [file.getAs(MimeType.PDF)],
+      name: "LGHUB Notifiche"
+    });
+    return "OK";
+  } catch(e) { throw e.toString(); }
+}
